@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import CarnetCard from '../components/CarnetCard';
 import { apiService } from '../services/apiService';
 import { authService } from '../services/authService';
@@ -44,6 +44,7 @@ export default function Validar() {
   const [arrastrando, setArrastrando] = useState(false);
   const scanLockRef = useRef(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const user = authService.getCurrentUser();
 
@@ -62,27 +63,62 @@ export default function Validar() {
     escanearImagen
   } = useScanner(readerId);
 
+  // Función para parsear decodedText independientemente de si es URL, JSON o solo código
+  const extraerPayload = (texto) => {
+    if (!texto) return null;
+
+    // 1. Si viene una URL nueva
+    if (texto.includes('codigo=')) {
+      try {
+        const urlObj = new URL(texto.startsWith('http') ? texto : `http://dummy.com${texto.includes('?') ? texto.substring(texto.indexOf('?')) : ''}`);
+        const params = new URLSearchParams(urlObj.search || texto.substring(texto.indexOf('?')));
+        return {
+          tipo: 'carnet',
+          codigoValidador: params.get('codigo') || '',
+          userId: params.get('userId') || ''
+        };
+      } catch (e) {
+        const matchCod = texto.match(/codigo=([^&]+)/);
+        const matchUser = texto.match(/userId=([^&]+)/);
+        return {
+          tipo: 'carnet',
+          codigoValidador: matchCod ? matchCod[1] : '',
+          userId: matchUser ? matchUser[1] : ''
+        };
+      }
+    }
+
+    // 2. Si viene un JSON antiguo
+    try {
+      const parsed = JSON.parse(texto);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {}
+
+    // 3. Si viene el código directo en texto
+    return {
+      tipo: 'carnet',
+      codigoValidador: texto.trim()
+    };
+  };
+
   const onScanSuccess = useCallback(async (decodedText) => {
     if (scanLockRef.current) return;
     scanLockRef.current = true;
 
     try {
-      const payload = JSON.parse(decodedText);
-      if (payload.tipo !== 'carnet' || !payload.codigoValidador) {
+      const payload = extraerPayload(decodedText);
+
+      if (!payload || !payload.codigoValidador) {
         setResultado({ ok: false, error: 'No es un carnet válido de Identera.' });
         return;
       }
 
-      // QR nuevo: contiene todos los datos embebidos (excepto la foto, que se
-      // excluye del QR por tamaño). Hay que buscarla en localStorage o API.
-      // También se verifica contra la API que el código sea el vigente
-      // (si fue regenerado, el código antiguo ya no es válido).
+      // QR legacy (JSON con datos embebidos)
       if (payload.nombre) {
         let dataConFoto = { ...payload };
         let vigente = true;
         let apiError = false;
 
-        // 1) Intentar recuperar la foto desde localStorage
         const locales = leerValidaciones();
         const matchLocal = locales.find(
           v => v?.data?.codigoValidador === payload.codigoValidador && v?.data?.foto
@@ -91,7 +127,6 @@ export default function Validar() {
           dataConFoto.foto = matchLocal.data.foto;
         }
 
-        // 2) Verificar vigencia y recuperar foto desde la API
         try {
           const todos = await apiService.getValidaciones(payload.userId || null);
           const matchApi = todos.find(
@@ -99,16 +134,13 @@ export default function Validar() {
           );
 
           if (matchApi) {
-            // Código encontrado en API → QR vigente, recuperar foto si falta
             if (!dataConFoto.foto && matchApi.data?.foto) {
               dataConFoto.foto = matchApi.data.foto;
             }
           } else {
-            // Código NO encontrado en API → el QR fue regenerado
             vigente = false;
             console.warn('[Validar] QR desactualizado: el código fue regenerado.');
 
-            // Intentar recuperar la foto del carnet actual de la persona
             const carnetActual = payload.userId
               ? todos.find(c => c.userId === payload.userId && c?.data?.foto)
               : todos.find(c =>
@@ -136,7 +168,7 @@ export default function Validar() {
         return;
       }
 
-      // QR antiguo (solo codigoValidador): buscar en localStorage primero
+      // QR nuevo basado en URL (consulta API/localStorage)
       const locales = leerValidaciones();
       const matchLocal = locales.find(v => v?.data?.codigoValidador === payload.codigoValidador);
       if (matchLocal && matchLocal.data.nombre) {
@@ -145,17 +177,16 @@ export default function Validar() {
         return;
       }
 
-      // Fallback: buscar en API (QR antiguo aún no regenerado)
       try {
-        const todos = await apiService.getValidaciones();
+        const todos = await apiService.getValidaciones(payload.userId || null);
         const matchApi = todos.find(c => c?.data?.codigoValidador === payload.codigoValidador);
-        if (matchApi && matchApi.data.nombre) {
-          setResultado({ ok: true, data: matchApi.data, userId: matchApi.userId });
+        if (matchApi && matchApi.data?.nombre) {
+          setResultado({ ok: true, data: matchApi.data, userId: matchApi.userId || payload.userId });
           detenerCamara();
           return;
         }
       } catch (err) {
-        console.error('[Validar] No se pudo consultar la API para QR antiguo:', err.message || err);
+        console.error('[Validar] No se pudo consultar la API:', err.message || err);
       }
 
       setResultado({ ok: false, error: `Carnet #${payload.codigoValidador} no encontrado. Pide a la persona que regenere su QR desde Mis Carnets.` });
@@ -165,6 +196,16 @@ export default function Validar() {
       setTimeout(() => { scanLockRef.current = false; }, 1500);
     }
   }, [detenerCamara]);
+
+  // Procesa la URL automáticamente si abres el sitio desde la cámara externa de un teléfono
+  useEffect(() => {
+    const searchParams = new URLSearchParams(location.search);
+    const codigoUrl = searchParams.get('codigo');
+
+    if (codigoUrl) {
+      onScanSuccess(window.location.href);
+    }
+  }, [location.search, onScanSuccess]);
 
   const handleStartCamera = () => {
     setResultado(null);
@@ -262,10 +303,8 @@ export default function Validar() {
         </button>
       </div>
 
-      {/* Resultado inválido */}
       {resultado && !resultado.ok && <ResultadoInvalido resultado={resultado} />}
 
-      {/* Resultado válido: se muestra arriba y reemplaza el grid de escaneo */}
       {hayResultadoValido ? (
         <section className="resultado-valido-section card">
           <div className="resultado-valido-header">
@@ -312,7 +351,6 @@ export default function Validar() {
           </div>
         </section>
       ) : (
-        /* Grid: Cámara + Upload — solo visible cuando NO hay resultado válido */
         <div className="validar-grid">
           <section className="validar-camara card">
             <div className="qr-scanner-wrapper">
@@ -356,7 +394,6 @@ export default function Validar() {
         </div>
       )}
 
-      {/* Validaciones guardadas */}
       {validacionesGuardadas.length > 0 && (
         <section className="validaciones-guardadas card">
           <div className="validaciones-header">

@@ -80,24 +80,15 @@ export default function CrearQR() {
     checkExisting();
   }, [targetUserId]);
 
-  // 2. Se prepara el texto que irá dentro del dibujo del QR.
-  // Cada vez que 'codigoValidador' cambia, este payload se recrea.
+  // 2. Se prepara la URL que irá dentro del dibujo del QR.
+  // Cada vez que 'codigoValidador' o 'targetUserId' cambia, este payload se recrea.
   const payload = useMemo(() => {
-    // El QR contiene los datos de texto del carnet para validación sin backend.
-    // La foto se excluye para no exceder el límite de tamaño del QR.
-    // El userId se incluye para que Validar.jsx pueda filtrar la búsqueda en la API.
-    const qrData = {
-      tipo: 'carnet',
-      codigoValidador: codigoValidador,
-      nombre: nombre || '',
-      cargo: cargo || '',
-      arl: arl || '',
-      eps: eps || '',
-      cedula: cedula || '',
-      userId: targetUserId || '',
-    };
-    return JSON.stringify(qrData);
-  }, [codigoValidador, nombre, cargo, arl, eps, cedula, targetUserId]);
+    // Captura el dominio actual (localhost en dev o tu dominio en producción)
+    const baseUrl = window.location.origin;
+
+    // Genera una URL accesible con hash router
+    return `${baseUrl}/#/validar?codigo=${encodeURIComponent(codigoValidador)}&userId=${encodeURIComponent(targetUserId || '')}`;
+  }, [codigoValidador, targetUserId]);
 
   const handleRegenerarCodigo = () => {
     // Al setear un nuevo valor aleatorio, React vuelve a calcular el 'payload' y el dibujo cambia
