@@ -138,8 +138,29 @@ export default function Validar() {
               dataConFoto.foto = matchApi.data.foto;
             }
           } else {
-            vigente = false;
-            console.warn('[Validar] QR desactualizado: el código fue regenerado.');
+  vigente = false;
+  console.warn('[Validar] QR desactualizado: el código fue regenerado.');
+
+  if (payload.userId) {
+    try {
+      const usuarios = await authService.getAllUsers();
+      const iteranteExiste = usuarios.some(
+        u => u.id === payload.userId
+      );
+
+      if (!iteranteExiste) {
+        detenerCamara();
+        setResultado({
+          ok: false,
+          error: 'Iterante no encontrado. Esta persona ya no está registrada.'
+        });
+        return;
+      }
+    } catch (err) {
+      console.error('[Validar] No se pudo verificar el usuario:', err);
+      apiError = true;
+    }
+  }
 
             const carnetActual = payload.userId
               ? todos.find(c => c.userId === payload.userId && c?.data?.foto)
