@@ -117,9 +117,46 @@ export default function Validar() {
         setResultado({ ok: false, error: 'No es un carnet válido de Identera.' });
         return;
       }
+      // Verificar si el iterante está habilitado
+if (payload.userId) {
+  try {
+    const usuarios = await authService.getAllUsers();
 
-      // QR legacy (JSON con datos embebidos)
-      if (payload.nombre) {
+    const usuario = usuarios.find(
+      u => u.id === payload.userId
+    );
+
+    if (!usuario) {
+      detenerCamara();
+      setResultado({
+        ok: false,
+        error: 'Iterante no encontrado. Esta persona no está registrada.'
+      });
+      return;
+    }
+
+    if (usuario.status === 'disabled') {
+      detenerCamara();
+      setResultado({
+        ok: false,
+        error: 'Este iterante se encuentra inhabilitado. Comunícate con el administrador'
+      });
+      return;
+    }
+
+  } catch (err) {
+    console.error('[Validar] Error verificando estado del usuario:', err);
+    detenerCamara();
+    setResultado({
+      ok: false,
+      error: 'No se pudo verificar el estado del iterante. Intenta nuevamente.'
+    });
+    return;
+  }
+}
+
+// QR legacy (JSON con datos embebidos)
+if (payload.nombre) {
         console.log('TIPO DE QR:', payload.nombre ? 'LEGACY' : 'URL');
         console.log('PAYLOAD QR:', payload); 
         let dataConFoto = { ...payload };
