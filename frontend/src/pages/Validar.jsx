@@ -27,10 +27,15 @@ function guardarValidaciones(lista) {
 
 function ResultadoInvalido({ resultado }) {
   if (!resultado) return null;
+
+  const desactualizado = resultado.desactualizado === true;
+
   return (
-    <div className="resultado-card resultado-invalido">
-      <div className="resultado-icon">✕</div>
-      <h2>Carnet No Válido</h2>
+    <div className={`resultado-card ${desactualizado ? 'resultado-desactualizado' : 'resultado-invalido'}`}>
+      <div className="resultado-icon">
+        {desactualizado ? '⚠️' : '✕'}
+      </div>
+      <h2>{desactualizado ? 'Carnet desactualizado' : 'Carnet No Válido'}</h2>
       <p>{resultado.error}</p>
     </div>
   );
@@ -112,9 +117,48 @@ export default function Validar() {
         setResultado({ ok: false, error: 'No es un carnet válido de Identera.' });
         return;
       }
+      // Verificar si el iterante está habilitado
+if (payload.userId) {
+  try {
+    const usuarios = await authService.getAllUsers();
 
-      // QR legacy (JSON con datos embebidos)
-      if (payload.nombre) {
+    const usuario = usuarios.find(
+      u => u.id === payload.userId
+    );
+
+    if (!usuario) {
+      detenerCamara();
+      setResultado({
+        ok: false,
+        error: 'Iterante no encontrado. Esta persona no está registrada.'
+      });
+      return;
+    }
+
+    if (usuario.status === 'disabled') {
+      detenerCamara();
+      setResultado({
+        ok: false,
+        error: 'Este iterante se encuentra inhabilitado. Comunícate con el administrador'
+      });
+      return;
+    }
+
+  } catch (err) {
+    console.error('[Validar] Error verificando estado del usuario:', err);
+    detenerCamara();
+    setResultado({
+      ok: false,
+      error: 'No se pudo verificar el estado del iterante. Intenta nuevamente.'
+    });
+    return;
+  }
+}
+
+// QR legacy (JSON con datos embebidos)
+if (payload.nombre) {
+        console.log('TIPO DE QR:', payload.nombre ? 'LEGACY' : 'URL');
+        console.log('PAYLOAD QR:', payload); 
         let dataConFoto = { ...payload };
         let vigente = true;
         let apiError = false;
@@ -138,8 +182,29 @@ export default function Validar() {
               dataConFoto.foto = matchApi.data.foto;
             }
           } else {
-            vigente = false;
-            console.warn('[Validar] QR desactualizado: el código fue regenerado.');
+  vigente = false;
+  console.warn('[Validar] QR desactualizado: el código fue regenerado.');
+
+  if (payload.userId) {
+    try {
+      const usuarios = await authService.getAllUsers();
+      const iteranteExiste = usuarios.some(
+        u => u.id === payload.userId
+      );
+
+      if (!iteranteExiste) {
+        detenerCamara();
+        setResultado({
+          ok: false,
+         error: 'Iterante no encontrado. Esta persona no está registrada.'
+        });
+        return;
+      }
+    } catch (err) {
+      console.error('[Validar] No se pudo verificar el usuario:', err);
+      apiError = true;
+    }
+  }
 
             const carnetActual = payload.userId
               ? todos.find(c => c.userId === payload.userId && c?.data?.foto)
@@ -189,7 +254,38 @@ export default function Validar() {
         console.error('[Validar] No se pudo consultar la API:', err.message || err);
       }
 
-      setResultado({ ok: false, error: `Carnet #${payload.codigoValidador} no encontrado. Pide a la persona que regenere su QR desde Mis Carnets.` });
+    if (payload.userId) {
+  try {
+    const usuarios = await authService.getAllUsers();
+    const iteranteExiste = usuarios.some(
+      u => u.id === payload.userId
+    );
+
+    if (iteranteExiste) {
+      setResultado({
+        ok: false,
+        desactualizado: true,
+        error: 'Este QR ya no es válido. El código fue regenerado. Pide a la persona que use su QR actualizado desde Mis Carnets.'
+      });
+    } else {
+      setResultado({
+        ok: false,
+        error: 'Iterante no encontrado. Esta persona no está registrada.'
+      });
+    }
+  } catch (err) {
+    console.error('[Validar] No se pudo verificar el usuario:', err);
+    setResultado({
+      ok: false,
+      error: 'No se pudo verificar la información con el servidor.'
+    });
+  }
+} else {
+  setResultado({
+    ok: false,
+    error: 'Carnet no encontrado.'
+  });
+}
     } catch {
       setResultado({ ok: false, error: 'El QR no contiene un formato reconocido.' });
     } finally {
@@ -308,7 +404,7 @@ export default function Validar() {
       {hayResultadoValido ? (
         <section className="resultado-valido-section card">
           <div className="resultado-valido-header">
-            <h3 className="resultado-valido-title">
+            <h3 className={`resultado-valido-title ${resultado.vigente === false ? 'warning' : ''}`}>
               {resultado.vigente === false
                 ? '⚠️ Carnet desactualizado'
                 : resultado.apiError
